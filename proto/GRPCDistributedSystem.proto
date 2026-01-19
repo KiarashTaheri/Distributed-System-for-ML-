@@ -1,0 +1,68 @@
+  syntax = "proto3";
+  package distributed;
+
+
+
+
+  // Worker asks for what shards it is getting
+  message WorkerRequest {
+    int64 worker_id = 1;
+  }
+
+  enum WorkerState {
+    RUNNING = 0;
+    DRAINING = 1;
+    STOPPED = 2;
+  }
+
+  enum ControlCommand {
+    NONE = 0; // no special command
+    DRAIN = 1; // finish current work, don’t take new shards
+    STOP = 2; // stop immediately
+  }
+  // worker tells runtime if it's alive, who it is, and what it was assigned
+  message WorkerHeartBeat {
+    int64 worker_id = 1;
+    WorkerState worker_state = 2;
+    int64 timestamp_unix_ms = 3;
+  }
+
+
+  message WorkerCheckpoint {
+    int64 worker_id = 1;
+    int64 assignment_id = 2;
+    int64 packet_start = 3;
+    int64 packet_end = 4;
+    int64 last_packet_sent = 5;
+    int64 bytes_processed = 6;
+    int64 timestamp_unix_ms = 7;
+}
+
+  message ShardAssignment {
+    int64 assignment_id = 1;
+    int64 packet_start = 2;
+    int64 packet_end = 3;
+  }
+  // Central Runtime tells worker what shards it starts and ends at, and an assignment ID
+  message RunTimeResponse {
+    int64 server_id = 1;
+    repeated ShardAssignment shards = 3;
+  }
+  // Worker sends checkpoint to runtime telling it what it has done, how many it's processed, and who the worker is and what it was assigned
+
+  message RunTimeControlMessage {
+    optional ControlCommand command = 1; // DRAIN, STOP, etc
+  }
+
+
+  service GRPCDistributedSystem {
+    // Worker asks runtime what it should work on
+    rpc AssigningWork (WorkerRequest) returns (RunTimeResponse);
+
+    // Worker sends checkpoint to runtime
+    rpc WorkerStreamingHeartBeat (stream WorkerHeartBeat)  returns (RunTimeControlMessage);
+
+    rpc WorkerStreamCheckpoint (stream WorkerCheckpoint) returns (RunTimeControlMessage);
+
+
+  }

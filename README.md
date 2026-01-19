@@ -1,98 +1,133 @@
-Distributed Training Data & Checkpoint Runtime
+# Distributed Training Data & Checkpoint Runtime
 
-A minimal distributed runtime for coordinating fault-tolerant ML training jobs.
-The system assigns dataset shards to workers, persists checkpoints, monitors worker health, and redistributes unfinished work on failure.
+## Overview
+A minimal distributed runtime for coordinating fault-tolerant machine learning training jobs.  
+The system shards datasets across workers, persists checkpoints, monitors worker health, and redistributes unfinished work when failures occur.
 
-Built to explore distributed systems, ML infrastructure, and scalability patterns used in production ML platforms.
+This project is built to explore **distributed systems**, **machine learning infrastructure**, and **scalability patterns used in production ML platforms**.
 
-Why This Project
+---
 
-I’m deeply interested in:
+## Motivation
+I am particularly interested in:
+- Distributed systems and fault-tolerant runtime design
+- Machine learning infrastructure and large-scale training
+- Scalability and reliability patterns used at companies such as:
+  - OpenAI
+  - Google
+  - Meta
+  - Amazon
+  - Netflix
+  - Uber
+  - Databricks
+  - Stripe
 
-Distributed systems and fault-tolerant design
+This project is a hands-on effort to understand how real-world ML systems coordinate work, manage state, and recover from failures under load.
 
-Machine learning infrastructure and large-scale training
+---
 
-How real systems scale at companies like OpenAI, Google, Meta, Amazon, Netflix, and Uber
+## System Design
 
-Control planes, data planes, checkpointing, and recovery under load
+### Architecture Overview
+The system follows a centralized control-plane architecture where a single runtime coordinates multiple workers.
 
-This project is a hands-on attempt to understand those systems by building a minimal version from scratch.
+### Components
 
-What It Does
+#### Central Runtime (Rust)
+- Acts as the single source of truth
+- Registers and tracks workers
+- Splits datasets into shards and assigns them to workers
+- Coordinates periodic checkpointing
+- Detects worker failures and orchestrates recovery
+- Persists runtime and checkpoint state
 
-Shards datasets across multiple workers
+#### Training Workers (Python)
+- Register with the central runtime
+- Receive shard assignments
+- Execute ML training loops
+- Periodically checkpoint progress
+- Respond to control signals from the runtime
 
-Tracks worker liveness via heartbeats
+#### Persistence Layer
+- Local filesystem for checkpoint and runtime state
+- Designed to support S3-compatible object storage
 
-Coordinates periodic checkpoints
+Workers do not communicate with each other directly.
 
-Recovers from worker failures by redistributing unfinished work
+---
 
-Maintains authoritative job and shard state in a central runtime
+## Dataset Sharding
+- The dataset is divided into disjoint shards defined by batch ranges
+- Shards are assigned dynamically based on available workers
+- Shard reassignment occurs during worker failures or rebalancing
 
-A real ML workload (MNIST CNN training) is used to generate realistic compute, IO, and failure behavior.
+Example:
+- Shard 0: batches 0–199
+- Shard 1: batches 200–399
+- Shard 2: batches 400–599
 
-Architecture (High Level)
+---
 
-Central Runtime (Rust)
-Owns authoritative state, assigns shards, persists checkpoints, detects failures, and orchestrates recovery.
+## Checkpointing
+- Workers periodically submit checkpoints to the runtime
+- Checkpoints include:
+  - Shard ID
+  - Last completed batch index
+  - Model state
+  - Optimizer state (optional)
+- Checkpoints are written atomically and persisted for recovery
 
-Workers (Python)
-Run training loops, process assigned shards, and periodically checkpoint progress.
+Checkpoint frequency is configurable.
 
-Storage
-Local filesystem (designed for S3-compatible object storage).
+---
 
-Communication is handled via gRPC / HTTP-2.
-Workers never communicate with each other directly.
-
-Tech Stack
-
-Rust — async runtime, concurrency, fault tolerance
-
-Python — ML training, worker APIs
-
-gRPC / HTTP-2 — orchestration and control plane
-
-PyTorch — example ML workload (MNIST CNN)
-
-Linux profiling tools — performance analysis (planned)
-
-Failure Handling
-
-Missed heartbeats or checkpoints mark a worker as failed
-
-Runtime loads the last checkpoint
-
-Remaining shard work is reassigned to healthy workers
-
-Job completes once all shards are processed
+## Failure Detection and Recovery
+- Workers send periodic heartbeats and checkpoints
+- Missed heartbeats or checkpoints mark a worker as failed
+- The runtime loads the most recent checkpoint for the shard
+- Remaining work is redistributed to healthy workers
+- The job completes once all shards are fully processed
 
 System correctness and recovery behavior are the primary focus.
 
-Scope & Non-Goals
+---
 
-In scope
+## ML Workload
+- Example workload: training a small CNN on the MNIST dataset
+- Implemented using PyTorch
+- Each worker trains independently on its assigned shard
+- No gradient synchronization between workers
 
-Distributed coordination
+Model accuracy is secondary to validating system behavior under realistic load.
 
-Checkpointing and recovery
+---
 
-Rust + Python interoperability
+## Tech Stack
+- **Rust** — async runtime, concurrency, fault tolerance
+- **Python** — worker execution, ML training
+- **gRPC / HTTP-2** — control-plane communication
+- **PyTorch** — example ML workload
+- **Local filesystem** — S3-compatible design
+- **Linux profiling tools** — planned
 
-ML-style workloads at scale
+---
 
-Out of scope
+## Scope and Non-Goals
 
-Distributed gradient aggregation (AllReduce)
+### In Scope
+- Distributed coordination and state management
+- Fault-tolerant checkpointing
+- Rust and Python interoperability
+- ML-style workloads at scale
 
-Model convergence optimization
+### Out of Scope
+- Distributed gradient aggregation (AllReduce)
+- Model convergence optimization
+- Kubernetes-based scheduling
+- Frontend dashboards
+- Multi-region runtime federation
 
-Kubernetes scheduling
+---
 
-Frontend dashboards
-
-Summary
-
-This project demonstrates how large-scale ML training systems can be made resilient and observable through careful distributed runtime design. It reflects my interest in ML infrastructure and learning how scalable systems are built and operated in production environments.
+## Summary
+This project demonstrates how machine learning training workloads can be made resilient and controllable through careful distributed runtime design. It reflects my interest in ML infrastructure and learning how scalable distributed systems are built and operated in production environments.

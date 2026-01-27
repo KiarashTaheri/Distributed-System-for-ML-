@@ -179,38 +179,98 @@ fn handle_heartbeat_event(
 // Func
 fn handle_checkpoint_event(
     runtime: &mut RunTime,
-    checkpoint: WorkerCheckpoint) -> RunTimeControlMessage {
-        let worker_id = checkpoint.worker_id;
-        let assignment_id = checkpoint.assignment_id;
-        
-        let worker = match runtime.available_workers.get_mut(worker_id) {
-            Some(worker) => worker,
-            None => {
-                return RunTimeControlMessage::NONE;
-            }
-        };
-        
-        let owner_assignment_id = match runtime.assignment_worker[asssignment_id] {
-            Some(id) => *id,
-            None => {
-                return RunTimeControlMessage::NONE;
-            }
-        };
+    checkpoint: WorkerCheckpoint,
+) -> RunTimeControlMessage {
+    let worker_id = checkpoint.worker_id;
+    let assignment_id = checkpoint.assignment_id;
 
-        if owner_assignment_id != assignment_id {
-            return RunTimeControlMessage::NONE;
+    // 1. Validate worker exists
+    let worker = match runtime.available_workers.get_mut(&worker_id) {
+        Some(w) => w,
+        None => {
+            return RunTimeControlMessage {
+                command: Some(ControlCommand::NONE),
+            };
         }
+    };
 
-        worker.last_checkpoint_sent = checkpoint.timestamp_unix_ms as u64;
-        
+    // 2. Validate assignment belongs to worker
+    let owner = match runtime.assignment_worker.get(&assignment_id) {
+        Some(id) => *id,
+        None => {
+            return RunTimeControlMessage {
+                command: Some(ControlCommand::NONE),
+            };
+        }
+    };
 
-
-
-
-
+    if owner != worker_id {
+        return RunTimeControlMessage {
+            command: Some(ControlCommand::NONE),
+        };
     }
-        
-        
-        
-        
-        
+
+    // 3. Find shard IDs for this (worker_id, assignment_id)
+    let shard_ids: Vec<i64> = runtime
+        .worker_shard_assignment
+        .get(&worker_id)
+        .into_iter()
+        .flat_map(|v| v.iter())
+        .filter(|(a_id, _)| *a_id == assignment_id)
+        .map(|(_, shard_id)| *shard_id)
+        .collect();
+
+    let mut completed_shards = Vec::new();
+
+    // 4. Update shard progress
+    for shard in worker.assigned_shards.iter_mut() {
+        if shard_ids.contains(&shard.shard_id) {
+            // Only accept forward progress
+            if checkpoint.last_packet_sent >= shard.last_packet_sent {
+                shard.last_packet_sent = checkpoint.last_packet_sent;
+            }
+
+            // 5. Check completion
+            if shard.last_packet_sent >= shard.packet_end {
+                completed_shards.push(shard.shard_id);
+            }
+        }
+    }
+
+    // 6. Move completed shards
+    if !completed_shards.is_empty() {
+        // Remove from worker
+        worker.assigned_shards.retain(|s| !completed_shards.contains(&s.shard_id));
+
+        // Remove from runtime.shards_assigned and move to completed
+        let mut i = 0;
+        while i < runtime.shards_assigned.len() {
+            if completed_shards.contains(&runtime.shards_assigned[i].shard_id) {
+                let shard = runtime.shards_assigned.remove(i);
+                runtime.shards_completed.push(shard);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    // Update worker checkpoint timestamp
+    worker.last_checkpoint_sent = checkpoint.timestamp_unix_ms as u64;
+
+    // 7. Decide control command
+    let command = match worker.worker_state {
+        WorkerState::RUNNING => ControlCommand::NONE,
+        WorkerState::DRAINING => {
+            if worker.assigned_shards.is_empty() {
+                ControlCommand::STOP
+            } else {
+                ControlCommand::DRAIN
+            }
+        }
+        WorkerState::STOPPED => ControlCommand::STOP,
+    };
+
+    RunTimeControlMessage {
+        command: Some(command),
+    }
+}
